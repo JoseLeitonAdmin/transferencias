@@ -15,7 +15,11 @@ class StatementController extends Controller
         $account = $this->ownAccount($request->user(), $code);
 
         $entries = $account->entries()
-            ->with(['transfer:id,status', 'inbound:id,status'])
+            ->with([
+                'transfer:id,status,user_id,description',
+                'transfer.user:id,name',
+                'inbound:id,status,origin_name,description',
+            ])
             ->orderByDesc('created_at')->orderByDesc('id')
             ->paginate(20);
 

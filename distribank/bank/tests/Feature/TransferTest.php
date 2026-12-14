@@ -8,6 +8,10 @@ use App\Models\Account;
 use App\Models\User;
 use App\Services\TransferService;
 use Database\Seeders\DatabaseSeeder;
+use App\Domain\InboundStatus;
+use App\Services\InboundCreditService;
+use DistriBank\Iso20022\Dto\CreditTransfer;
+use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -78,5 +82,37 @@ class TransferTest extends TestCase
     {
         $this->expectException(\Illuminate\Database\QueryException::class);
         \DB::table('ledger_entries')->update(['memo' => 'x']);
+    }
+
+    public function test_incoming_transfer_stores_sender_name_and_description(): void
+    {
+        $destination = Account::where('type', Account::CLIENTE)->where('status', Account::ACTIVA)->first();
+
+        $credit = new CreditTransfer(
+            msgId: 'pacs008-test',
+            createdAt: new DateTimeImmutable('2026-12-14T10:00:00Z'),
+            instructionId: 'instruction-test',
+            endToEndId: 'end-to-end-test',
+            uetr: (string) Str::uuid(),
+            amount: '25.00',
+            currency: 'USD',
+            settlementDate: '2026-12-14',
+            instructingAgent: '0002',
+            instructedAgent: '0001',
+            debtorAgent: '0002',
+            creditorAgent: '0001',
+            debtorName: 'Usuario Envia',
+            debtorAccount: 'EC00020000000003',
+            creditorName: null,
+            creditorAccount: $destination->code,
+            remittance: 'Pago de prueba',
+        );
+
+        [, $inbound] = app(InboundCreditService::class)->receive($credit);
+
+        $this->assertNotNull($inbound);
+        $this->assertSame(InboundStatus::PENDIENTE, $inbound->status);
+        $this->assertSame('Usuario Envia', $inbound->origin_name);
+        $this->assertSame('Pago de prueba', $inbound->description);
     }
 }

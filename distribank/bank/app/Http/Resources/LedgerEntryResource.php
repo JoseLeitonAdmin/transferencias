@@ -14,6 +14,8 @@ class LedgerEntryResource extends JsonResource
     {
         $e = $this->resource;
         $status = $e->transfer?->status->value ?? $e->inbound?->status->value;
+        $senderName = $e->inbound?->origin_name ?? $e->transfer?->user?->name;
+        $description = $e->inbound?->description ?? $e->transfer?->description;
 
         return [
             'id' => $e->id,
@@ -23,6 +25,8 @@ class LedgerEntryResource extends JsonResource
             'balance_after' => (string) $e->balance_after,
             'counterparty' => $e->counterparty,
             'memo' => $e->memo,
+            'sender_name' => $senderName,
+            'description' => $description,
             'transfer_id' => $e->transfer_id,
             'transfer_status' => $status,
         ];

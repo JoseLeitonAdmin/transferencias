@@ -55,6 +55,8 @@ class InboundCreditService
                 'uetr' => $ct->uetr,
                 'origin_bank' => $ct->debtorAgent,
                 'origin_account' => $ct->debtorAccount,
+                'origin_name' => mb_substr(trim($ct->debtorName), 0, 140),
+                'description' => $ct->remittance !== null ? mb_substr(trim($ct->remittance), 0, 140) : null,
                 'msg_id' => $ct->msgId,
                 'amount' => Money::parse($ct->amount)->amount,
                 'status' => InboundStatus::PENDIENTE,
