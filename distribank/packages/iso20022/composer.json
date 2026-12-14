@@ -1,0 +1,18 @@
+{
+    "name": "distribank/iso20022",
+    "description": "Biblioteca compartida de mensajería ISO 20022 (pacs.008.001.14 y pacs.002.001.16) de DistriBank.",
+    "type": "library",
+    "version": "1.0.0",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "ext-dom": "*",
+        "ext-libxml": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "DistriBank\\Iso20022\\": "src/"
+        }
+    },
+    "minimum-stability": "stable"
+}

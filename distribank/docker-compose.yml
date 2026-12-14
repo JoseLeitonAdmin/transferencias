@@ -1,0 +1,222 @@
+name: distribank
+
+# Variables comunes de aplicación (PostgreSQL, sesiones y caché en base de datos; sin colas, ADR-05)
+x-app-common: &app-common
+  APP_ENV: local
+  APP_DEBUG: "false"
+  APP_LOCALE: es
+  APP_FALLBACK_LOCALE: es
+  LOG_CHANNEL: app
+  LOG_LEVEL: info
+  DB_CONNECTION: pgsql
+  DB_PORT: "5432"
+  SESSION_DRIVER: database
+  CACHE_STORE: database
+  QUEUE_CONNECTION: sync
+  BCRYPT_ROUNDS: "10"
+  TZ: UTC
+
+x-bank-a-env: &bank-a-env
+  <<: *app-common
+  APP_NAME: "DistriBank A"
+  APP_URL: http://localhost:8001
+  APP_KEY: ${APP_KEY_BANK_A}
+  BANK_CODE: "0001"
+  BANK_NAME: "Banco A"
+  CLEARING_URL: http://clearing-app
+  CLEARING_TIMEOUT: "3"
+  CLEARING_PARTICIPANTS: "0001,0002"
+  DB_HOST: bank-a-db
+  DB_DATABASE: bank_a
+  DB_USERNAME: bank_a
+  DB_PASSWORD: ${DB_PASSWORD}
+  SESSION_COOKIE: bank_a_session
+  BROADCAST_CONNECTION: reverb
+  REVERB_APP_ID: bank-a
+  REVERB_APP_KEY: ${REVERB_A_APP_KEY}
+  REVERB_APP_SECRET: ${REVERB_A_APP_SECRET}
+  REVERB_HOST: bank-a-reverb
+  REVERB_PORT: "8080"
+  REVERB_SCHEME: http
+  REVERB_PUBLIC_HOST: localhost
+  REVERB_PUBLIC_PORT: "8081"
+  JWT_SECRET: ${BANK_A_JWT_SECRET}
+  CLEARING_SHARED_SECRET: ${SECRET_A_DCL}
+  SEED_PASSWORD: ${SEED_PASSWORD}
+
+x-bank-b-env: &bank-b-env
+  <<: *app-common
+  APP_NAME: "DistriBank B"
+  APP_URL: http://localhost:8002
+  APP_KEY: ${APP_KEY_BANK_B}
+  BANK_CODE: "0002"
+  BANK_NAME: "Banco B"
+  CLEARING_URL: http://clearing-app
+  CLEARING_TIMEOUT: "3"
+  CLEARING_PARTICIPANTS: "0001,0002"
+  DB_HOST: bank-b-db
+  DB_DATABASE: bank_b
+  DB_USERNAME: bank_b
+  DB_PASSWORD: ${DB_PASSWORD}
+  SESSION_COOKIE: bank_b_session
+  BROADCAST_CONNECTION: reverb
+  REVERB_APP_ID: bank-b
+  REVERB_APP_KEY: ${REVERB_B_APP_KEY}
+  REVERB_APP_SECRET: ${REVERB_B_APP_SECRET}
+  REVERB_HOST: bank-b-reverb
+  REVERB_PORT: "8080"
+  REVERB_SCHEME: http
+  REVERB_PUBLIC_HOST: localhost
+  REVERB_PUBLIC_PORT: "8082"
+  JWT_SECRET: ${BANK_B_JWT_SECRET}
+  CLEARING_SHARED_SECRET: ${SECRET_B_DCL}
+  SEED_PASSWORD: ${SEED_PASSWORD}
+
+x-clearing-env: &clearing-env
+  <<: *app-common
+  APP_NAME: "DistriClear"
+  APP_URL: http://localhost:8000
+  APP_KEY: ${APP_KEY_CLEARING}
+  DB_HOST: clearing-db
+  DB_DATABASE: clearing
+  DB_USERNAME: clearing
+  DB_PASSWORD: ${DB_PASSWORD}
+  SESSION_COOKIE: clearing_session
+  BROADCAST_CONNECTION: "null"
+  PARTICIPANT_0001_URL: http://bank-a-app
+  PARTICIPANT_0002_URL: http://bank-b-app
+  PARTICIPANT_0001_SECRET: ${SECRET_A_DCL}
+  PARTICIPANT_0002_SECRET: ${SECRET_B_DCL}
+  PARTICIPANT_TIMEOUT: "2"
+  SEED_PASSWORD: ${SEED_PASSWORD}
+
+x-db: &db
+  image: postgres:16-alpine
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+x-bank-build: &bank-build
+  context: .
+  args: { APP: bank }
+
+x-app-health: &app-health
+  test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health?scope=db || exit 1"]
+  interval: 5s
+  timeout: 3s
+  retries: 30
+  start_period: 20s
+
+services:
+  # ---------------------------------------------------------------- Banco A (0001)
+  bank-a-db:
+    <<: *db
+    environment: { POSTGRES_DB: bank_a, POSTGRES_USER: bank_a, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes:
+      - pgdata-a:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-testing.sql:ro
+    networks: [bank-a-net]
+
+  bank-a-app:
+    build: *bank-build
+    image: distribank-bank
+    mem_limit: 512m
+    environment: { <<: *bank-a-env, RUN_MIGRATIONS: "true", DB_PERSISTENT: "true" }
+    ports: ["8001:80"]
+    networks: [bank-a-net, link-a]
+    depends_on: { bank-a-db: { condition: service_healthy } }
+    healthcheck: *app-health
+
+  bank-a-reverb:
+    image: distribank-bank
+    mem_limit: 256m
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    environment: *bank-a-env
+    ports: ["8081:8080"]
+    networks: [bank-a-net]
+    depends_on: { bank-a-app: { condition: service_healthy } }
+
+  bank-a-scheduler:
+    image: distribank-bank
+    mem_limit: 256m
+    command: php artisan schedule:work
+    environment: *bank-a-env
+    networks: [bank-a-net, link-a]
+    depends_on: { bank-a-app: { condition: service_healthy } }
+
+  # ---------------------------------------------------------------- Cámara DistriClear
+  clearing-db:
+    <<: *db
+    environment: { POSTGRES_DB: clearing, POSTGRES_USER: clearing, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes:
+      - pgdata-c:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-testing.sql:ro
+    networks: [clearing-net]
+
+  clearing-app:
+    build: { context: ., args: { APP: clearing } }
+    image: distribank-clearing
+    mem_limit: 512m
+    environment: { <<: *clearing-env, RUN_MIGRATIONS: "true", DB_PERSISTENT: "true" }
+    ports: ["8000:80"]
+    networks: [clearing-net, link-a, link-b]
+    depends_on: { clearing-db: { condition: service_healthy } }
+    healthcheck: *app-health
+
+  clearing-scheduler:
+    image: distribank-clearing
+    mem_limit: 256m
+    command: php artisan schedule:work
+    environment: *clearing-env
+    networks: [clearing-net, link-a, link-b]
+    depends_on: { clearing-app: { condition: service_healthy } }
+
+  # ---------------------------------------------------------------- Banco B (0002)
+  bank-b-db:
+    <<: *db
+    environment: { POSTGRES_DB: bank_b, POSTGRES_USER: bank_b, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes:
+      - pgdata-b:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-testing.sql:ro
+    networks: [bank-b-net]
+
+  bank-b-app:
+    image: distribank-bank
+    mem_limit: 512m
+    environment: { <<: *bank-b-env, RUN_MIGRATIONS: "true", DB_PERSISTENT: "true" }
+    ports: ["8002:80"]
+    networks: [bank-b-net, link-b]
+    depends_on: { bank-b-db: { condition: service_healthy } }
+    healthcheck: *app-health
+
+  bank-b-reverb:
+    image: distribank-bank
+    mem_limit: 256m
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    environment: *bank-b-env
+    ports: ["8082:8080"]
+    networks: [bank-b-net]
+    depends_on: { bank-b-app: { condition: service_healthy } }
+
+  bank-b-scheduler:
+    image: distribank-bank
+    mem_limit: 256m
+    command: php artisan schedule:work
+    environment: *bank-b-env
+    networks: [bank-b-net, link-b]
+    depends_on: { bank-b-app: { condition: service_healthy } }
+
+networks:
+  bank-a-net: {}
+  bank-b-net: {}
+  clearing-net: {}
+  link-a: {}
+  link-b: {}
+
+volumes:
+  pgdata-a: {}
+  pgdata-b: {}
+  pgdata-c: {}
